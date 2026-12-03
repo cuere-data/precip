@@ -40,18 +40,9 @@ YYYY-MM-DD HH:MM:SS,<Gage 1 inches>,<Gage 2 inches>
 
 The page uses the date at the start of each line and the **last two columns** as Gage 1 and Gage 2.
 
-## How the data gets here
-
-The data files are updated **automatically**. Every hour, a conversion script on the Brain (the CUERE desktop that collects the LoggerNet data) converts the raw logger files, then `upload_precip_to_github.py` uploads any `.dat` file that has changed to this repository. Commits named "Update DR5_Precip.dat …" come from that script. The website shows new data within a few minutes.
-
-To update a file by hand (normally not needed): choose **Add file → Upload files**, upload the `.dat` file with **exactly the same file name** (names are case-sensitive) and click **Commit changes**. GitHub's web upload accepts files up to 25 MB.
-
 ## Documentation
 
-The full documentation is kept outside this public repository, in CUERE's handoff folder:
-
-- **Precipitation Website System Guide**: the whole workflow, every piece, and a walkthrough of all the code.
-- **Precipitation Website Operations Guide**: what the system does and how to keep it running, for non-programmers.
+The full documentation is kept outside this public repository, in CUERE's handoff folder.
 
 ## Changing settings
 
