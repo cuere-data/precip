@@ -6,7 +6,7 @@ A simple website that graphs the running (cumulative) total of rainfall at two r
 
 | Site (as shown on the website) | Data file |
 |---|---|
-| Dead Run Near Catonsville | `DR5_Precip.dat` |
+| Dead Run Near Catonsville | `DR5_Precip.dat` | 
 | UMBC Campus | `UMBC-TRC_Precip.dat` |
 
 Each site has two rain gauges, so the graph shows two lines: **Gage 1** (red, solid) and **Gage 2** (blue, dashed). Each site's ID and location are shown under Site Information at the bottom of the page.
