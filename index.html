@@ -8,7 +8,7 @@
 <style>
   :root {
     --surface: #ffffff; --text: #191919; --text2: #666666; --border: #d9d9d9;
-    --g1: #ec4647; --g2: #257de0; --grid: #ececec;
+    --g1: #ec4647; --g2: #1a4f9c; --grid: #ececec;
   }
   @media (prefers-color-scheme: dark) {
     :root { --surface: #191919; --text: #efefef; --text2: #9c9c9c; --border: #3a3a3a;
@@ -65,8 +65,8 @@
   <div class="totals" id="totals"></div>
   <div id="chart"></div>
 
-  <details>
-    <summary>Show daily values as a table</summary>
+  <details id="tableSection">
+    <summary>Show running totals as a table</summary>
     <div id="table"></div>
   </details>
   <details>
@@ -88,18 +88,19 @@
 <script>
 /* ================== SETTINGS — edit these ================== */
 const CONFIG = {
-  // One converted data file per site, in the same folder as this page
-  // (later this can be a full web address on another server).
+  // Each site loads its archive file (2009 until the live file starts; an exact copy of the
+  // file in the Brain Archive folder on UrbanHydro) and its live file (updated hourly by the
+  // Brain), in the same folder as this page. The files are combined in time order.
   sites: [
-    { name: "Dead Run Near Catonsville", file: "DR5_Precip.dat",
+    { name: "Dead Run Near Catonsville", files: ["DR5_Precip_Archive_2009-2023.dat", "DR5_Precip.dat"],
       siteId: "Rain Gage at Dead Run Near Catonsville WXDRNC",
       location: `39°17'45.186"N, 76°44'38.504"W, Baltimore County, Hydrologic Unit 02060003, on right bank at upstream side of culvert on Black Friars Road, 1.1 mi north of Catonsville, 1.7 mi southwest of Woodlawn, and 1.8 mi west of Baltimore City.` },
-    { name: "UMBC Campus", file: "UMBC-TRC_Precip.dat",
+    { name: "UMBC Campus", files: ["UMBC-TRC_Precip_Archive_2009-2022.dat", "UMBC-TRC_Precip.dat"],
       siteId: "Rain Gage at UMBC Campus WXUMBC",
       location: `39°15'15.482"N, 76°42'8.422"W, Baltimore County, Hydrologic Unit 02060003` }
   ],
-  gageNames: ["Gage 1", "Gage 2"], // gage 1 = 2nd-to-last column, gage 2 = last column
-  // Gage columns already hold rain in inches for each tip event (0.01, 0.021, ...),
+  gageNames: ["Rain gage 1", "Rain gage 2"], // gage 1 = 2nd-to-last column, gage 2 = last column
+  // Gage columns already hold rain in inches for each recorded entry (0.01, 0.02, ...),
   // so they are added up as-is. If a file ever held tip counts instead, set this to 0.01.
   valueMultiplier: 1,
   maxXLabels: 30
@@ -107,26 +108,11 @@ const CONFIG = {
 /* =========================================================== */
 
 const DAY_MS = 86400000;
-const data = {};   // site name -> { daily: Map(date -> [tips1, tips2]), first, last }
+const data = {};   // site name -> { t: [timestamps], a: [gage 1 values], b: [gage 2 values], first, last }
 
 // ---------- parsing ----------
-const DATE_PATTERNS = [
-  [/(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/, m => [m[1], m[2], m[3]]],   // 2024-05-01
-  [/(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})/, m => [m[3], m[1], m[2]]],   // 05/01/2024
-  [/(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2})(?!\d)/, m => ["20" + m[3], m[1], m[2]]] // 05/01/24
-];
-function parseDate(s) {
-  s = s.replace(/"/g, "").trim();
-  for (const [re, f] of DATE_PATTERNS) {
-    const m = s.match(re);
-    if (m && m.index === 0) {
-      const [y, mo, d] = f(m).map(Number);
-      if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
-      return `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    }
-  }
-  return null;
-}
+// Each data line: "YYYY-MM-DD HH:MM:SS,<gage 1 inches>,<gage 2 inches>". Blank or other lines are skipped.
+const TS_RE = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/;
 function splitLine(line) {
   if (line.includes("\t")) return line.split("\t");
   if (line.includes(",")) return line.split(",");
@@ -134,48 +120,72 @@ function splitLine(line) {
 }
 function toNum(s) {
   const v = parseFloat(String(s).replace(/"/g, ""));
-  return Number.isFinite(v) ? v : 0;     // blanks, NAN, etc. count as 0 tips
+  return Number.isFinite(v) ? v : 0;     // blanks, NAN, etc. count as 0
 }
-function parseText(text) {
-  const daily = new Map();
+function parseRows(text) {               // -> [[timestamp, gage1, gage2], ...] in file order
+  const rows = [];
   for (let line of text.split(/\r?\n/)) {
     line = line.replace(/^ +| +$/g, "");   // keep tabs so an empty last column stays a column
     if (!line.trim()) continue;
-    const f = splitLine(line).map(x => x.trim());
+    const f = splitLine(line).map(x => x.trim().replace(/"/g, ""));
     if (f.length < 3) continue;
-    let date = null;
-    for (let i = 0; i < Math.min(3, f.length - 2) && !date; i++) date = parseDate(f[i]);
-    if (!date) continue;                  // header or junk line
-    const t = daily.get(date) || [0, 0];
-    t[0] += toNum(f[f.length - 2]);
-    t[1] += toNum(f[f.length - 1]);
-    daily.set(date, t);
+    const m = f[0].match(TS_RE);
+    if (!m) continue;                     // header or junk line
+    const ts = `${m[1]} ${m[2]}:${m[3]}:${m[4] || "00"}`;
+    rows.push([ts, toNum(f[f.length - 2]), toNum(f[f.length - 1])]);
   }
-  if (!daily.size) throw new Error("no dated rows found");
-  const dates = [...daily.keys()].sort();
-  return { daily, first: dates[0], last: dates[dates.length - 1] };
+  return rows;
+}
+function buildSite(rowLists) {           // combine files, in time order (ties keep file order)
+  const rows = [].concat(...rowLists).sort((p, q) => (p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : 0));
+  if (!rows.length) throw new Error("no dated rows found");
+  return { t: rows.map(r => r[0]), a: rows.map(r => r[1]), b: rows.map(r => r[2]),
+           first: rows[0][0].slice(0, 10), last: rows[rows.length - 1][0].slice(0, 10) };
 }
 
 // ---------- date helpers (UTC so there are no DST surprises) ----------
 const toMs = d => Date.parse(d + "T00:00:00Z");
 const toStr = ms => new Date(ms).toISOString().slice(0, 10);
+const nextDay = d => toStr(toMs(d) + DAY_MS);
 
-// ---------- cumulative series ----------
+// First index whose timestamp is >= key (timestamps are sorted).
+function lowerBound(arr, key) {
+  let lo = 0, hi = arr.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] < key) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
+// ---------- cumulative series: one step for every recorded entry ----------
+// The graph runs from the start of the first selected day (00:00) to the end of the last.
 function buildSeries(site, start, end) {
-  const { daily } = data[site];
-  const x = [], c1 = [], c2 = [], d1 = [], d2 = [];
-  let tips1 = 0, tips2 = 0;
-  for (let ms = toMs(start); ms <= toMs(end); ms += DAY_MS) {
-    const day = toStr(ms);
-    const [a, b] = daily.get(day) || [0, 0];   // missing day -> 0, line stays flat
-    tips1 += a; tips2 += b;
-    x.push(day);
-    d1.push(+(a * CONFIG.valueMultiplier).toFixed(3));
-    d2.push(+(b * CONFIG.valueMultiplier).toFixed(3));
-    c1.push(+(tips1 * CONFIG.valueMultiplier).toFixed(3));
-    c2.push(+(tips2 * CONFIG.valueMultiplier).toFixed(3));
+  const d = data[site];
+  const i0 = lowerBound(d.t, start), i1 = lowerBound(d.t, nextDay(end));
+  const t0 = `${start} 00:00:00`, tEnd = `${nextDay(end)} 00:00:00`;
+  const gage = vals => {
+    const x = [t0], y = [0];
+    let cum = 0;
+    for (let i = i0; i < i1; i++) {
+      const v = vals[i] * CONFIG.valueMultiplier;
+      if (!v) continue;                    // this entry recorded nothing for this gage
+      cum = +(cum + v).toFixed(4);
+      x.push(d.t[i]); y.push(cum);
+    }
+    x.push(tEnd); y.push(cum);             // hold the total to the end of the last day
+    return { x, y, total: cum };
+  };
+  return { g1: gage(d.a), g2: gage(d.b), i0, i1, t0, tEnd,
+           days: Math.round((toMs(end) - toMs(start)) / DAY_MS) + 1 };
+}
+
+// Table rows: every entry in the range with both running totals.
+function tableRows(site, s) {
+  const d = data[site], out = [];
+  let c1 = 0, c2 = 0;
+  for (let i = s.i0; i < s.i1; i++) {
+    c1 += d.a[i] * CONFIG.valueMultiplier; c2 += d.b[i] * CONFIG.valueMultiplier;
+    out.push([d.t[i], c1, c2]);
   }
-  return { x, c1, c2, d1, d2 };
+  return out;
 }
 
 // ---------- UI ----------
@@ -213,6 +223,7 @@ function clampInputs() {
 
 // Empty graph (axes, grid and a prompt) shown before dates are picked or after Reset.
 function clearChart(message) {
+  current = null;
   $("totals").innerHTML = ""; $("table").innerHTML = "";
   const text = css("--text"), text2 = css("--text2"), grid = css("--grid");
   Plotly.react("chart", [], {
@@ -272,11 +283,10 @@ function render(note) {
   const text = css("--text"), text2 = css("--text2"), grid = css("--grid");
   const g1 = css("--g1"), g2 = css("--g2");
 
-  const trace = (name, y, daily, color, dash) => ({
-    x: s.x, y, name, type: "scatter", mode: s.x.length > 60 ? "lines" : "lines+markers",
-    line: { color, width: 3, dash, shape: "hv" }, marker: { size: 8, color },
-    customdata: daily,
-    hovertemplate: `${name}: %{y:.2f} in (that day %{customdata:.2f} in)<extra></extra>`
+  const trace = (name, g, color, dash) => ({
+    x: g.x, y: g.y, name, type: "scatter", mode: g.x.length > 300 ? "lines" : "lines+markers",
+    line: { color, width: 3, dash, shape: "hv" }, marker: { size: 6, color },
+    hovertemplate: `${name}: %{y:.2f} in<extra></extra>`
   });
 
   const layout = {
@@ -292,8 +302,8 @@ function render(note) {
       // Label dates come from tickDates() above.
       type: "date", tickmode: "array", tickvals: ticks, ticktext: ticks.map(d => tickLabel(d, upright)),
       tickangle: upright ? 0 : -90, automargin: true,
-      hoverformat: "%b %d, %Y",
-      range: [toMs(start) - DAY_MS / 2, toMs(end) + DAY_MS / 2],
+      hoverformat: "%b %d, %Y %H:%M:%S",
+      range: [s.t0, s.tEnd],              // start of the first day to the end of the last day
       gridcolor: grid, linecolor: grid, zeroline: false, tickfont: { size: 16, weight: "bold" }
     },
     yaxis: {
@@ -301,22 +311,37 @@ function render(note) {
       rangemode: "tozero", tickformat: ".2f", gridcolor: grid, zeroline: false, tickfont: { size: 16, weight: "bold" }
     }
   };
-  Plotly.react("chart", [trace(n1, s.c1, s.d1, g1, "solid"), trace(n2, s.c2, s.d2, g2, "dash")],
+  Plotly.react("chart", [trace(n1, s.g1, g1, "solid"), trace(n2, s.g2, g2, "dash")],
                layout, { responsive: true, displaylogo: false,
                          modeBarButtonsToRemove: ["resetScale2d"] });
 
-  const last = s.x.length - 1;
   $("totals").innerHTML =
-    `<div class="total"><span class="swatch" style="border-color:${g1}"></span>${n1} total<b>${s.c1[last].toFixed(2)} in</b></div>` +
-    `<div class="total"><span class="swatch" style="border-color:${g2};border-top-style:dashed"></span>${n2} total<b>${s.c2[last].toFixed(2)} in</b></div>` +
-    `<div class="total">Period<b>${s.x.length} day${s.x.length > 1 ? "s" : ""}</b></div>`;
+    `<div class="total"><span class="swatch" style="border-color:${g1}"></span>${n1} total<b>${s.g1.total.toFixed(2)} in</b></div>` +
+    `<div class="total"><span class="swatch" style="border-color:${g2};border-top-style:dashed"></span>${n2} total<b>${s.g2.total.toFixed(2)} in</b></div>` +
+    `<div class="total">Period<b>${s.days} day${s.days > 1 ? "s" : ""}</b></div>`;
 
-  $("table").innerHTML = "<table><tr><th>Date</th>" +
-    `<th>${n1} daily</th><th>${n1} cumulative</th><th>${n2} daily</th><th>${n2} cumulative</th></tr>` +
-    s.x.map((d, i) => `<tr><td>${d}</td><td>${s.d1[i].toFixed(2)}</td><td>${s.c1[i].toFixed(2)}</td>` +
-      `<td>${s.d2[i].toFixed(2)}</td><td>${s.c2[i].toFixed(2)}</td></tr>`).join("") + "</table>";
+  current = { site, s };
+  drawTable();
 
   setStatus(recorded + (note ? ". " + note : ""));
+}
+
+// Running-total table, built only while its section is open (large ranges have many entries).
+const TABLE_MAX_ROWS = 20000;
+let current = null;
+function drawTable() {
+  const box = $("table");
+  if (!current || !$("tableSection").open) { box.innerHTML = ""; return; }
+  const rows = tableRows(current.site, current.s);
+  if (!rows.length) { box.innerHTML = "<p>No entries in the selected dates.</p>"; return; }
+  if (rows.length > TABLE_MAX_ROWS) {
+    box.innerHTML = `<p>${rows.length.toLocaleString()} entries are in the selected dates, too many to list here. ` +
+      `Choose a shorter date range (up to ${TABLE_MAX_ROWS.toLocaleString()} entries) to see the table.</p>`;
+    return;
+  }
+  const [n1, n2] = CONFIG.gageNames;
+  box.innerHTML = `<table><tr><th>Date and time</th><th>${n1} cumulative (in)</th><th>${n2} cumulative (in)</th></tr>` +
+    rows.map(r => `<tr><td>${r[0]}</td><td>${r[1].toFixed(2)}</td><td>${r[2].toFixed(2)}</td></tr>`).join("") + "</table>";
 }
 
 // Switching sites keeps the chosen dates, adjusted only if they fall outside the new site's data.
@@ -347,8 +372,8 @@ function onSiteChange() {
   render(note);
 }
 
-function addSiteData(site, text) {
-  data[site] = parseText(text);
+function addSiteData(site, text) {          // a manually chosen file replaces that site's data
+  data[site] = buildSite([parseRows(text)]);
   if ($("site").value === site) {
     onSiteChange();
   }
@@ -370,13 +395,17 @@ async function init() {
   const failures = [];
   await Promise.all(CONFIG.sites.map(async s => {
     try {
-      const r = await fetch(s.file, { cache: "no-store" });
-      if (!r.ok) throw new Error(r.status);
-      data[s.name] = parseText(await r.text());
-    } catch (e) { failures.push(s.file); }
+      const texts = await Promise.all(s.files.map(async f => {
+        const r = await fetch(f, { cache: "no-store" });
+        if (!r.ok) { failures.push(f); return ""; }
+        return r.text();
+      }));
+      data[s.name] = buildSite(texts.map(parseRows));
+    } catch (e) { /* no rows at all for this site */ }
   }));
 
   $("site").addEventListener("change", onSiteChange);
+  $("tableSection").addEventListener("toggle", drawTable);
   $("start").addEventListener("change", () => render());
   $("end").addEventListener("change", () => render());
   $("reset").addEventListener("click", () => {   // clear the dates and the graph
@@ -386,7 +415,7 @@ async function init() {
 
   // On page load the dates start blank; the pickers allow the first date in the file through today.
   onSiteChange();
-  if (failures.length && failures.length < CONFIG.sites.length)
+  if (failures.length)
     setStatus($("status").textContent + ` Couldn't load: ${failures.join(", ")}.`, true);
 }
 init();
