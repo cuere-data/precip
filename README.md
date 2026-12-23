@@ -31,7 +31,7 @@ Each site has two independent rain gages, so the graph shows two lines: **Rain g
 Other controls:
 - **Reset** clears the dates and the graph.
 - **Switching sites** keeps your dates. If they fall before the new site's data begins, the dates are adjusted and a note explains what changed.
-- **Show running totals as a table** (below the graph) lists every entry in the selected dates with the running total for each gage. For long ranges (over 20,000 entries) it asks for a shorter range.
+- **Show running totals as a table** (below the graph) lists every entry in the selected dates with the running total for each gage. It scrolls smoothly however many entries there are, and **Download as CSV** saves the same columns for every entry in the selected dates as a file that opens in Excel.
 
 ## How the numbers are calculated
 

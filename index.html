@@ -44,9 +44,16 @@
   .site-info h2 { font-size: 1.25rem; font-weight: 700; color: var(--text); margin: 0 0 10px; }
   .site-info p { font-size: 1rem; font-weight: 400; color: var(--text); margin: 0 0 6px; line-height: 1.45; }
   .site-info a { color: var(--g2); }
-  table { border-collapse: collapse; font-size: .85rem; margin-top: 8px; }
-  th, td { padding: 3px 12px; border-bottom: 1px solid var(--border); text-align: right; }
-  th:first-child, td:first-child { text-align: left; }
+  /* Running-totals table: only the rows in view are drawn, so any length scrolls smoothly */
+  .tbar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin: 8px 0; color: var(--text); }
+  .vt { max-width: 760px; border: 1px solid var(--border); border-radius: 6px; font-size: .85rem; color: var(--text); }
+  .vt-row { display: grid; grid-template-columns: 1.3fr 1fr 1fr; column-gap: 20px; height: 28px; align-items: center;
+            padding: 0 12px; border-bottom: 1px solid var(--border); box-sizing: border-box; }
+  .vt-row span:not(:first-child) { text-align: right; }
+  .vt-headwrap { overflow-y: hidden; scrollbar-gutter: stable; }   /* keeps header columns over the body columns */
+  .vt-head { font-weight: 700; background: var(--surface); }
+  .vt-body { height: 420px; overflow-y: auto; scrollbar-gutter: stable; position: relative; }
+  .vt-body .vt-row { position: absolute; left: 0; right: 0; }
 </style>
 </head>
 <body>
@@ -335,22 +342,56 @@ function render(note) {
   setStatus(recorded + (note ? ". " + note : ""));
 }
 
-// Running-total table, built only while its section is open (large ranges have many entries).
-const TABLE_MAX_ROWS = 20000;
-let current = null;
+// Running-total table, built only while its section is open. It can hold every entry in the
+// selected dates: only the rows currently in view are drawn, and they are redrawn on scroll.
+const ROW_H = 28;          // pixel height of one table row (matches .vt-row in the styles)
+let current = null;        // { site, s, rows } for the graph now showing
 function drawTable() {
   const box = $("table");
   if (!current || !$("tableSection").open) { box.innerHTML = ""; return; }
-  const rows = tableRows(current.site, current.s);
+  if (!current.rows) current.rows = tableRows(current.site, current.s);
+  const rows = current.rows;
   if (!rows.length) { box.innerHTML = "<p>No entries in the selected dates.</p>"; return; }
-  if (rows.length > TABLE_MAX_ROWS) {
-    box.innerHTML = `<p>${rows.length.toLocaleString()} entries are in the selected dates, too many to list here. ` +
-      `Choose a shorter date range (up to ${TABLE_MAX_ROWS.toLocaleString()} entries) to see the table.</p>`;
-    return;
-  }
   const [n1, n2] = CONFIG.gageNames;
-  box.innerHTML = `<table><tr><th>Date and time</th><th>${n1} cumulative (in)</th><th>${n2} cumulative (in)</th></tr>` +
-    rows.map(r => `<tr><td>${r[0]}</td><td>${r[1].toFixed(2)}</td><td>${r[2].toFixed(2)}</td></tr>`).join("") + "</table>";
+  box.innerHTML =
+    `<div class="tbar"><span>${rows.length.toLocaleString()} entries</span>` +
+    `<button id="csv" type="button">Download as CSV</button></div>` +
+    `<div class="vt"><div class="vt-headwrap"><div class="vt-row vt-head"><span>Date and time</span>` +
+    `<span>${n1} cumulative (in)</span><span>${n2} cumulative (in)</span></div></div>` +
+    `<div class="vt-body" id="vtBody"><div id="vtSpacer"></div></div></div>`;
+  const body = $("vtBody");
+  $("vtSpacer").style.height = rows.length * ROW_H + "px";
+  let queued = false;
+  const paint = () => {
+    queued = false;
+    const first = Math.max(0, Math.floor(body.scrollTop / ROW_H) - 10);
+    const last = Math.min(rows.length, Math.ceil((body.scrollTop + body.clientHeight) / ROW_H) + 10);
+    let html = "";
+    for (let i = first; i < last; i++) {
+      const r = rows[i];
+      html += `<div class="vt-row" style="top:${i * ROW_H}px"><span>${r[0]}</span>` +
+              `<span>${r[1].toFixed(2)}</span><span>${r[2].toFixed(2)}</span></div>`;
+    }
+    $("vtSpacer").innerHTML = html;
+  };
+  body.addEventListener("scroll", () => { if (!queued) { queued = true; requestAnimationFrame(paint); } });
+  paint();
+  $("csv").addEventListener("click", downloadCSV);
+}
+
+// Saves every entry in the selected dates (the same columns as the table) as a CSV file.
+function downloadCSV() {
+  if (!current) return;
+  const rows = current.rows || (current.rows = tableRows(current.site, current.s));
+  const [n1, n2] = CONFIG.gageNames;
+  const lines = [`Date and time,${n1} cumulative (in),${n2} cumulative (in)`];
+  for (const r of rows) lines.push(`${r[0]},${r[1].toFixed(2)},${r[2].toFixed(2)}`);
+  const start = $("start").value, end = $("end").value;
+  const name = `${current.site.replace(/[^A-Za-z0-9]+/g, "_")}_running_totals_${start}_to_${end}.csv`;
+  const url = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"], { type: "text/csv" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // Switching sites keeps the chosen dates, adjusted only if they fall outside the new site's data.
