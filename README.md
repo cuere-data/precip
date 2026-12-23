@@ -42,7 +42,7 @@ Other controls:
 - Blank lines in the files are ignored (the conversion script leaves one each time it adds new data).
 - Totals are shown in inches, rounded to two decimal places.
 
-The data are raw data as recorded by the dataloggers. In the archive files, exact duplicate records and blank lines, which are logging and file-handling errors, have been removed. No values have been changed, no tips interpreted, and no other records removed. Quality control (QA/QC) of the data is done separately by the research team.
+The data are raw data as recorded by the dataloggers. Exact duplicate records and blank lines, which are logging and file-handling errors, have been removed: from the archive files once, by hand, and from the live files by the website as it loads them (an entry is skipped only if its timestamp and both gage values match an earlier entry exactly). No values have been changed, no tips interpreted, and no other records removed. Quality control (QA/QC) of the data is done separately by the research team.
 
 ## Data file format
 

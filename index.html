@@ -137,7 +137,16 @@ function parseRows(text) {               // -> [[timestamp, gage1, gage2], ...] 
   return rows;
 }
 function buildSite(rowLists) {           // combine files, in time order (ties keep file order)
-  const rows = [].concat(...rowLists).sort((p, q) => (p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : 0));
+  // Skip exact duplicates: an entry with the same timestamp and the same value for both gages
+  // as an earlier entry (a logging error). The first copy is kept. Entries that share a
+  // timestamp but differ in any value are all kept.
+  const seen = new Set(), unique = [];
+  for (const r of [].concat(...rowLists)) {
+    const key = r[0] + "|" + r[1] + "|" + r[2];
+    if (seen.has(key)) continue;
+    seen.add(key); unique.push(r);
+  }
+  const rows = unique.sort((p, q) => (p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : 0));
   if (!rows.length) throw new Error("no dated rows found");
   return { t: rows.map(r => r[0]), a: rows.map(r => r[1]), b: rows.map(r => r[2]),
            first: rows[0][0].slice(0, 10), last: rows[rows.length - 1][0].slice(0, 10) };
